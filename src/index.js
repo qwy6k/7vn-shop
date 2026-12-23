@@ -12,20 +12,15 @@ const {
 
 // CONFIGURAÇÕES
 
-const OWNER_ID = process.env.OWNER_ID;
-const GUILD_ID = process.env.GUILD_ID;
-
-const CARGO_MENCIONADO = '1488180990793875557';
-
 const MENSAGEM = `
 # *PRODUTO ON, 100% CONFIÁVEL!*
 
 * PAGOU? = RECEBEU* 📦
-
-<@&${CARGO_MENCIONADO}>
 `;
 
 const INTERVALO = 20 * 60 * 1000;
+
+const GUILD_ID = process.env.GUILD_ID;
 
 const CANAIS = Array.from(
     { length: 9 },
@@ -51,27 +46,31 @@ for (const nome of OBRIGATORIAS) {
 
 // ARMAZENAMENTO
 
-const DIRETORIO = '/data';
-const ARQUIVO = path.join(DIRETORIO, 'mensagens.json');
-
-if (!fs.existsSync(DIRETORIO)) {
-    fs.mkdirSync(DIRETORIO, { recursive: true });
-}
+const ARQUIVO = '/data/mensagens.json';
 
 function carregarDados() {
     try {
-        return JSON.parse(fs.readFileSync(ARQUIVO, 'utf8'));
+        return JSON.parse(
+            fs.readFileSync(ARQUIVO, 'utf8')
+        );
     } catch {
         return {};
     }
 }
 
 function salvarDados(dados) {
+    const temporario = `${ARQUIVO}.tmp`;
+
     fs.writeFileSync(
-        ARQUIVO,
+        temporario,
         JSON.stringify(dados, null, 2)
     );
+
+    fs.renameSync(temporario, ARQUIVO);
 }
+
+let dados = carregarDados();
+let executando = false;
 
 // CLIENTE
 
@@ -79,52 +78,93 @@ const client = new Client({
     intents: [GatewayIntentBits.Guilds]
 });
 
-let executando = false;
+// PUBLICAÇÃO
+
+async function publicar() {
+    if (executando) return;
+
+    executando = true;
+
+    try {
+        const guild = await client.guilds.fetch(GUILD_ID);
+
+        for (const canalId of CANAIS) {
+            try {
+                const canal = await guild.channels.fetch(canalId);
+
+                if (!canal || !canal.isTextBased()) {
+                    console.error(`Canal inválido: ${canalId}`);
+                    continue;
+                }
+
+                const permissoes = canal.permissionsFor(client.user);
+
+                if (!permissoes?.has([
+                    PermissionsBitField.Flags.ViewChannel,
+                    PermissionsBitField.Flags.SendMessages,
+                    PermissionsBitField.Flags.ManageMessages
+                ])) {
+                    console.error(`Sem permissões: ${canalId}`);
+                    continue;
+                }
+
+                const mensagemAnterior = dados[canalId];
+
+                if (mensagemAnterior) {
+                    const antiga = await canal.messages.fetch(
+                        mensagemAnterior
+                    ).catch(() => null);
+
+                    if (antiga) {
+                        await antiga.delete();
+                    }
+                }
+
+                const nova = await canal.send({
+                    content: MENSAGEM,
+                    allowedMentions: {
+                        parse: []
+                    }
+                });
+
+                dados[canalId] = nova.id;
+                salvarDados(dados);
+
+                console.log(`Mensagem publicada: ${canalId}`);
+
+            } catch (erro) {
+                console.error(
+                    `Erro no canal ${canalId}:`,
+                    erro.message
+                );
+            }
+        }
+
+    } catch (erro) {
+        console.error('Erro na publicação:', erro);
+    } finally {
+        executando = false;
+    }
+}
 
 // INICIALIZAÇÃO
 
 client.once('ready', async () => {
-    console.log(`Conectado como ${client.user.tag}`);
-    console.log(`Servidor autorizado: ${GUILD_ID}`);
-    console.log(`Dono configurado: ${OWNER_ID}`);
+    console.log(`Bot conectado: ${client.user.tag}`);
 
-    const guild = await client.guilds.fetch(GUILD_ID)
-        .catch(() => null);
+    await publicar();
 
-    if (!guild) {
-        console.error('Servidor não encontrado.');
-        return;
-    }
+    setInterval(publicar, INTERVALO);
 
-    for (const id of CANAIS) {
-        const canal = await guild.channels.fetch(id)
-            .catch(() => null);
-
-        if (!canal || !canal.isTextBased()) {
-            console.error(`Canal inválido: ${id}`);
-            continue;
-        }
-
-        const permissoes = canal.permissionsFor(client.user);
-
-        if (!permissoes?.has([
-            PermissionsBitField.Flags.ViewChannel,
-            PermissionsBitField.Flags.SendMessages,
-            PermissionsBitField.Flags.ManageMessages
-        ])) {
-            console.error(`Permissões insuficientes: ${id}`);
-        } else {
-            console.log(`Canal validado: ${id}`);
-        }
-    }
-
-    console.log('Sistema de armazenamento iniciado.');
+    console.log('Rotina automática iniciada.');
 });
 
-client.on('error', error => {
-    console.error('Erro no Discord:', error);
+// ERROS
+
+client.on('error', erro => {
+    console.error('Erro Discord:', erro);
 });
 
-client.login(process.env.TOKEN).catch(error => {
-    console.error('Falha no login:', error);
+client.login(process.env.TOKEN).catch(erro => {
+    console.error('Falha no login:', erro);
 });
