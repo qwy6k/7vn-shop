@@ -5,8 +5,8 @@ const { Client, GatewayIntentBits, PermissionsBitField, ChannelType, MessageFlag
 
 const MENSAGEM = '# # *PRODUTOS ON , 100% CONFIÁVEL*
 *PAGOU? = RECEBEU* 📦
-||@everyone @here||
-';
+||@everyone @here||';
+    
 const INTERVALO = 15 * 60 * 1000;
 const ROLE_ID = process.env.OFERTAS_ROLE_ID || '1488180990793875557';
 const GUILD_ID = process.env.GUILD_ID;
