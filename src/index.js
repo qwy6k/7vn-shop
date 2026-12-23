@@ -4,9 +4,7 @@ const path = require('node:path');
 const { Client, GatewayIntentBits, PermissionsBitField, ChannelType, MessageFlags } = require('discord.js');
 
 const MENSAGEM = '# # *PRODUTOS ON , 100% CONFIÁVEL*
-
 *PAGOU? = RECEBEU* 📦
-
 ||@everyone @here||
 ';
 const INTERVALO = 15 * 60 * 1000;
