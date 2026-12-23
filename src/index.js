@@ -1,29 +1,33 @@
 require('dotenv').config();
 const fs = require('node:fs');
 const path = require('node:path');
-const { Client, GatewayIntentBits, PermissionsBitField, ChannelType, MessageFlags } = require('discord.js');
+const { Client, GatewayIntentBits, PermissionsBitField, ChannelType } = require('discord.js');
 
-const MENSAGEM = '# # *PRODUTOS ON , 100% CONFIÁVEL*
-*PAGOU? = RECEBEU* 📦
-||@everyone @here||';
-    
+const MENSAGEM = '# *PRODUTOS ON , 100% CONFIÁVEL*\n\n*PAGOU? = RECEBEU* 📦\n\n@everyone';
 const INTERVALO = 15 * 60 * 1000;
-const ROLE_ID = process.env.OFERTAS_ROLE_ID || '1488180990793875557';
 const GUILD_ID = process.env.GUILD_ID;
-const CATEGORIAS = new Set(['1559729687410774106', '1488173717522485268', '1559729460272697344']);
+const CATEGORIAS = new Set([
+  '1559729687410774106',
+  '1488173717522485268',
+  '1559729460272697344'
+]);
 const ATIVO = process.env.PUBLICAR_ATIVO === 'true';
-const CANAL_AVISO = process.env.OFERTAS_CANAL_AVISO || '';
 const ARQUIVO = process.env.DATA_FILE || '/data/mensagens.json';
-const CAMPANHA = process.env.OFERTAS_CAMPANHA?.trim() || 'produtos-on-v1';
-const NOTIFICAR = process.env.OFERTAS_OPT_IN_CONFIRMADO === 'true';
 const ID = /^\d{17,20}$/;
-if (!process.env.TOKEN || !ID.test(GUILD_ID || '') || !ID.test(ROLE_ID)
-    || (CANAL_AVISO && !ID.test(CANAL_AVISO))) {
-  console.error('Configure TOKEN, GUILD_ID e OFERTAS_ROLE_ID.');
+
+if (!process.env.TOKEN || !ID.test(GUILD_ID || '')) {
+  console.error('Configure TOKEN e GUILD_ID.');
   process.exit(1);
 }
-fs.mkdirSync(path.dirname(path.resolve(ARQUIVO)), {recursive: true});
-const client = new Client({intents: [GatewayIntentBits.Guilds], allowedMentions: {parse: []}});
+
+fs.mkdirSync(path.dirname(path.resolve(ARQUIVO)), { recursive: true });
+
+// include everyone de verdade nas menções permitidas
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds],
+  allowedMentions: { parse: ['everyone'] }
+});
+
 let dados;
 try {
   dados = JSON.parse(fs.readFileSync(ARQUIVO, 'utf8'));
@@ -35,86 +39,85 @@ try {
   }
   dados = {};
 }
+
 function salvar() {
   const temporario = ARQUIVO + '.tmp';
   fs.writeFileSync(temporario, JSON.stringify(dados, null, 2));
   fs.renameSync(temporario, ARQUIVO);
 }
+
 let executando = false;
+
 async function publicar() {
   if (executando) return;
   executando = true;
   try {
     const guild = await client.guilds.fetch(GUILD_ID);
-    const cargo = await guild.roles.fetch(ROLE_ID);
-    if (!cargo || cargo.id === guild.id) throw new Error('Cargo de ofertas inválido.');
-    const conteudo = MENSAGEM;
-    const silencio = {parse: [], roles: [], users: [], repliedUser: false};
-    const canais = (await guild.channels.fetch())
-      .filter(c => c?.type === ChannelType.GuildText && CATEGORIAS.has(c.parentId));
+    const todos = await guild.channels.fetch();
+
+    // filtra: canais de texto cujo parentId é uma das 3 categorias
+    const canais = todos.filter(
+      c => c?.type === ChannelType.GuildText && CATEGORIAS.has(c.parentId)
+    );
+
     console.log('Canais elegíveis:', canais.map(c => c.name + ' (' + c.id + ')').join(', '));
+
     if (!ATIVO) {
       console.log('Prévia: nenhuma mensagem enviada. Configure PUBLICAR_ATIVO=true para iniciar.');
       return;
     }
-    for (const canalId of canais.keys()) {
+
+    for (const canal of canais.values()) {
       try {
-        const canal = await guild.channels.fetch(canalId);
-        const permissoes = canal?.permissionsFor(client.user);
-        if (!canal?.isTextBased() || !canal?.messages || !permissoes?.has([
+        const permissoes = canal.permissionsFor(client.user);
+        if (!canal.isTextBased() || !canal.messages || !permissoes?.has([
           PermissionsBitField.Flags.ViewChannel,
           PermissionsBitField.Flags.SendMessages,
           PermissionsBitField.Flags.ReadMessageHistory
-        ]) || canal.type !== ChannelType.GuildText || !CATEGORIAS.has(canal.parentId)) continue;
+        ])) continue;
+
         const estado = dados._estado || (dados._estado = {});
-        const registro = estado[canalId] || (estado[canalId] = {});
-        // Não publicar duplicatas se uma substituição anterior ainda precisa ser concluída.
+        const registro = estado[canal.id] || (estado[canal.id] = {});
+
+        // remove pendência anterior se ainda existir
         if (registro.remover) {
           try {
-            const pendente = await canal.messages.fetch({message: registro.remover, force: true});
+            const pendente = await canal.messages.fetch({ message: registro.remover, force: true });
             if (pendente.author.id === client.user.id) await pendente.delete();
           } catch (err) { if (Number(err.code) !== 10008) throw err; }
           delete registro.remover;
           salvar();
         }
-        if (Date.now() - (registro.ultimaPublicacao || 0) < INTERVALO) continue;
+
+        // puxa mensagem antiga do bot nesse canal
         let antiga = null;
-        if (dados[canalId]) {
-          try { antiga = await canal.messages.fetch({message: dados[canalId], force: true}); }
+        if (dados[canal.id]) {
+          try { antiga = await canal.messages.fetch({ message: dados[canal.id], force: true }); }
           catch (err) { if (Number(err.code) !== 10008) throw err; }
         }
         if (antiga && antiga.author.id !== client.user.id) {
-          console.error('Mensagem anterior pertence a outro autor; canal ignorado:', canalId);
+          console.error('Mensagem anterior pertence a outro autor; canal ignorado:', canal.id);
           continue;
         }
-        // Pings só para um cargo voluntário, em um canal, uma vez por campanha.
-        // Reservar no disco antes do envio evita novos pings após reinicializações.
-        const notificacoes = dados._notificacoes || (dados._notificacoes = {});
-        const deveNotificar = NOTIFICAR && canalId === CANAL_AVISO &&
-          !Object.prototype.hasOwnProperty.call(notificacoes, CAMPANHA);
-        let notificarAgora = deveNotificar && (cargo.mentionable ||
-          permissoes.has(PermissionsBitField.Flags.MentionEveryone));
-        if (notificarAgora) {
-          notificacoes[CAMPANHA] = new Date().toISOString();
-          salvar();
-        }
-        // Envio periódico silencioso. A menção do cargo só é habilitada uma vez por campanha.
+
+        // envia mensagem mencionando @everyone de verdade
         const nova = await canal.send({
-          content: notificarAgora ? conteudo + '\n<@&' + cargo.id + '>' : conteudo,
-          allowedMentions: notificarAgora ? {...silencio, roles: [cargo.id]} : silencio,
-          ...(notificarAgora ? {} : {flags: MessageFlags.SuppressNotifications})
+          content: MENSAGEM,
+          allowedMentions: { parse: ['everyone'] }
         });
-        dados[canalId] = nova.id;
+
+        dados[canal.id] = nova.id;
         registro.ultimaPublicacao = Date.now();
         if (antiga) registro.remover = antiga.id;
         salvar();
+
         if (antiga) {
           await antiga.delete();
           delete registro.remover;
           salvar();
         }
       } catch (erro) {
-        console.error('Erro no canal ' + canalId + ':', erro.message);
+        console.error('Erro no canal ' + canal.id + ':', erro.message);
       }
     }
   } catch (erro) {
@@ -123,12 +126,15 @@ async function publicar() {
     executando = false;
   }
 }
+
 client.once('ready', async () => {
   console.log('Bot conectado: ' + client.user.tag);
   await publicar();
   setInterval(publicar, INTERVALO);
 });
+
 client.on('error', erro => console.error('Erro Discord:', erro.message));
+
 client.login(process.env.TOKEN).catch(erro => {
   console.error('Falha no login:', erro.message);
   process.exitCode = 1;
