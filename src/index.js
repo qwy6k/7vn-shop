@@ -1,15 +1,19 @@
 
 require('dotenv').config();
 
+const fs = require('fs');
+const path = require('path');
+
 const {
     Client,
     GatewayIntentBits,
     PermissionsBitField
 } = require('discord.js');
 
-// =====================================
-// CONFIGURAÇÕES FIXAS
-// =====================================
+// CONFIGURAÇÕES
+
+const OWNER_ID = process.env.OWNER_ID;
+const GUILD_ID = process.env.GUILD_ID;
 
 const CARGO_MENCIONADO = '1488180990793875557';
 
@@ -21,102 +25,106 @@ const MENSAGEM = `
 <@&${CARGO_MENCIONADO}>
 `;
 
-// =====================================
-// VARIÁVEIS OBRIGATÓRIAS
-// =====================================
-
-const VARIAVEIS = [
-    'TOKEN',
-    'OWNER_ID',
-    'GUILD_ID',
-    'CANAL_1',
-    'CANAL_2',
-    'CANAL_3',
-    'CANAL_4',
-    'CANAL_5',
-    'CANAL_6',
-    'CANAL_7',
-    'CANAL_8',
-    'CANAL_9'
-];
-
-for (const nome of VARIAVEIS) {
-    if (!process.env[nome]?.trim()) {
-        console.error(`ERRO: variável ${nome} não configurada.`);
-        process.exit(1);
-    }
-}
-
-// =====================================
-// CONFIGURAÇÃO DOS CANAIS
-// =====================================
+const INTERVALO = 20 * 60 * 1000;
 
 const CANAIS = Array.from(
     { length: 9 },
     (_, i) => process.env[`CANAL_${i + 1}`]
 );
 
-const GUILD_ID = process.env.GUILD_ID;
+const OBRIGATORIAS = [
+    'TOKEN',
+    'OWNER_ID',
+    'GUILD_ID',
+    ...Array.from(
+        { length: 9 },
+        (_, i) => `CANAL_${i + 1}`
+    )
+];
 
-// =====================================
-// CLIENTE DISCORD
-// =====================================
+for (const nome of OBRIGATORIAS) {
+    if (!process.env[nome]?.trim()) {
+        console.error(`Variável ausente: ${nome}`);
+        process.exit(1);
+    }
+}
+
+// ARMAZENAMENTO
+
+const DIRETORIO = '/data';
+const ARQUIVO = path.join(DIRETORIO, 'mensagens.json');
+
+if (!fs.existsSync(DIRETORIO)) {
+    fs.mkdirSync(DIRETORIO, { recursive: true });
+}
+
+function carregarDados() {
+    try {
+        return JSON.parse(fs.readFileSync(ARQUIVO, 'utf8'));
+    } catch {
+        return {};
+    }
+}
+
+function salvarDados(dados) {
+    fs.writeFileSync(
+        ARQUIVO,
+        JSON.stringify(dados, null, 2)
+    );
+}
+
+// CLIENTE
 
 const client = new Client({
-    intents: [
-        GatewayIntentBits.Guilds
-    ]
+    intents: [GatewayIntentBits.Guilds]
 });
 
-// =====================================
+let executando = false;
+
 // INICIALIZAÇÃO
-// =====================================
 
 client.once('ready', async () => {
-    console.log('================================');
-    console.log('BOT CONECTADO');
-    console.log(`Nome: ${client.user.tag}`);
-    console.log(`Servidor: ${GUILD_ID}`);
-    console.log(`Canais configurados: ${CANAIS.length}`);
-    console.log('================================');
+    console.log(`Conectado como ${client.user.tag}`);
+    console.log(`Servidor autorizado: ${GUILD_ID}`);
+    console.log(`Dono configurado: ${OWNER_ID}`);
 
-    const guild = client.guilds.cache.get(GUILD_ID);
+    const guild = await client.guilds.fetch(GUILD_ID)
+        .catch(() => null);
 
     if (!guild) {
-        console.error('ERRO: servidor não encontrado.');
+        console.error('Servidor não encontrado.');
         return;
     }
 
-    for (const canalId of CANAIS) {
-        const canal = await guild.channels.fetch(canalId)
+    for (const id of CANAIS) {
+        const canal = await guild.channels.fetch(id)
             .catch(() => null);
 
         if (!canal || !canal.isTextBased()) {
-            console.error(`Canal inválido: ${canalId}`);
+            console.error(`Canal inválido: ${id}`);
             continue;
         }
 
-        const permissao = canal.permissionsFor(client.user);
+        const permissoes = canal.permissionsFor(client.user);
 
-        if (!permissao?.has([
+        if (!permissoes?.has([
             PermissionsBitField.Flags.ViewChannel,
             PermissionsBitField.Flags.SendMessages,
             PermissionsBitField.Flags.ManageMessages
         ])) {
-            console.error(`Permissões insuficientes: ${canalId}`);
-            continue;
+            console.error(`Permissões insuficientes: ${id}`);
+        } else {
+            console.log(`Canal validado: ${id}`);
         }
-
-        console.log(`Canal validado: ${canalId}`);
     }
 
-    console.log('Validação inicial concluída.');
+    console.log('Sistema de armazenamento iniciado.');
 });
 
-// =====================================
-// CONEXÃO
-// =====================================
+client.on('error', error => {
+    console.error('Erro no Discord:', error);
+});
 
 client.login(process.env.TOKEN).catch(error => {
-    console.error('Erro ao conectar ao Discord:', error);
+    console.error('Falha no login:', error);
 });
