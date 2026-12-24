@@ -73,7 +73,8 @@ async function publicar() {
         if (!canal.isTextBased() || !canal.messages || !permissoes?.has([
           PermissionsBitField.Flags.ViewChannel,
           PermissionsBitField.Flags.SendMessages,
-          PermissionsBitField.Flags.ReadMessageHistory
+         PermissionsBitField.Flags.ReadMessageHistory,
+          PermissionsBitField.Flags.ManageMessages
         ])) continue;
 
         const estado = dados._estado || (dados._estado = {});
